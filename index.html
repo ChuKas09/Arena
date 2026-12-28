@@ -2089,22 +2089,39 @@ const el=i=>document.getElementById(i),msg=t=>el('pvpMsg').textContent=t;
 el('pvpCod').onkeydown=el('pvpCod').onkeyup=ev=>ev.stopPropagation();
 el('pvpAbrir').onclick=()=>el('pvpBox').hidden=false;
 el('pvpSair').onclick=()=>el('pvpBox').hidden=true;
-function ligar(c){
-  NET.c=c;
-  c.on('open',()=>{reset();el('pvpBox').hidden=true;el('pvpAbrir').textContent='PvP conectado';label=['Lutem!',60]});
-  c.on('data',receber);
-  c.on('close',()=>{el('pvpBox').hidden=false;msg('O outro jogador saiu. Recarregue para jogar de novo.')})}
+let tenta=null,espera=null,visto=0;
+function caiu(c){if(!NET||NET.c!==c)return;NET=null;c.close();reset();el('pvpAbrir').textContent='PvP online';el('pvpBox').hidden=false;msg('O outro jogador saiu. Ele pode entrar de novo com o mesmo código, se o criador ficar na sala.')}
+setInterval(()=>{if(!NET||!NET.c)return;snd({t:'oi'});const s=Date.now()-visto;
+  if(s>12000)caiu(NET.c);else if(s>3000)label=['Rival sem resposta...',60]},1000);
+addEventListener('pagehide',()=>snd({t:'tchau'}));
+function ligar(t,c){
+  c.on('open',()=>{if(tenta!==t)return;
+    if(NET&&NET.c){if(Date.now()-visto<3000){c.send({t:'cheio'});setTimeout(()=>c.close(),500);return}NET.c.close()}
+    clearTimeout(espera);visto=Date.now();
+    NET={host:t.host,peer:t.peer,c};reset();el('pvpBox').hidden=true;el('pvpAbrir').textContent='PvP conectado';label=['Lutem!',60]});
+  c.on('data',m=>{
+    if(m.t=='cheio'){caiu(c);return msg('Essa sala já está com dois jogadores.')}
+    if(!NET||NET.c!==c)return;visto=Date.now();if(m.t=='tchau')return caiu(c);receber(m)});
+  c.on('close',()=>caiu(c))}
 function sala(host){
   if(typeof Peer=='undefined')return msg('Sem internet: a conexão não carregou.');
   const cod=host?Math.random().toString(36).slice(2,8):el('pvpCod').value.trim().toLowerCase();
   if(!cod)return msg('Digite o código.');
-  if(NET&&NET.peer)NET.peer.destroy();
-  const peer=host?new Peer('besouro-'+cod):new Peer();
-  NET={host,peer,c:null};reset();
-  msg('Conectando...');
-  peer.on('open',()=>{if(host)msg('Código: '+cod+' (envie para o P2)');else ligar(peer.connect('besouro-'+cod,{reliable:true}))});
-  if(host)peer.on('connection',c=>{if(NET.c&&NET.c.open)return c.close();ligar(c)});
-  peer.on('error',()=>msg('Não conectou. Confira o código e tente de novo.'))}
+  clearTimeout(espera);
+  if(tenta)tenta.peer.destroy();
+  if(NET){NET=null;reset();el('pvpAbrir').textContent='PvP online'}
+  const peer=host?new Peer('besouro-'+cod):new Peer(),t=tenta={host,peer};
+  msg('Falando com o servidor...');
+  const desistir=txt=>{if(tenta!==t||NET)return;clearTimeout(espera);msg(txt)};
+  if(!host)espera=setTimeout(()=>desistir(t.achou?'Achei a sala, mas as duas redes não conseguiram se ligar. Tentem no mesmo Wi-Fi e pelo Chrome.':'Sem resposta. Quem criou precisa estar com o jogo aberto na tela.'),20000);
+  peer.on('open',()=>{
+    if(host)return msg('Código: '+cod+'. Deixe o jogo aberto e espere o P2.');
+    msg('Procurando a sala...');const c=peer.connect('besouro-'+cod,{reliable:true});ligar(t,c);
+    const olhar=setInterval(()=>{const pc=c.peerConnection;if(pc&&pc.remoteDescription){t.achou=1;msg('Sala encontrada, ligando os aparelhos...')}if(t.achou||c.open||tenta!==t)clearInterval(olhar)},500)});
+  if(host)peer.on('connection',c=>{msg('P2 chegando, ligando os aparelhos...');ligar(t,c)});
+  peer.on('disconnected',()=>{if(tenta===t&&!peer.destroyed)setTimeout(()=>{if(!peer.destroyed&&peer.disconnected)peer.reconnect()},1000)});
+  peer.on('error',e=>desistir(e.type=='peer-unavailable'?'Sala não encontrada. Confira o código e se o jogo dela ainda está aberto.':'Falha na conexão ('+e.type+'). Tente de novo.'))}
+document.addEventListener('visibilitychange',()=>{const q=tenta&&tenta.peer;if(!document.hidden&&q&&!q.destroyed&&q.disconnected)q.reconnect()});
 el('pvpCriar').onclick=()=>sala(true);
 el('pvpEntrar').onclick=()=>sala(false);
 </script></body></html>
