@@ -12,6 +12,8 @@ html,body{margin:0;height:100%;background:#070b16;color:#dbe7f3;font:14px system
 #lobby button,#lobby input{font:inherit;border-radius:12px;border:1px solid #47648a;background:#1c2d47;color:inherit;padding:10px 16px}
 #lobby input{width:200px;text-align:center}
 #lobby .code{font:italic bold 28px Georgia,serif;letter-spacing:2px}
+#log{position:fixed;left:6px;right:6px;bottom:6px;max-height:22%;overflow:auto;font:11px monospace;background:#000c;color:#9fe3b8;padding:6px;border-radius:8px;z-index:6;white-space:pre-wrap}
+#copy{margin-top:4px}
 #status{min-height:20px;color:#9fb6d0;text-align:center;max-width:300px;white-space:pre-line}
 #ping{position:fixed;top:8px;right:10px;font-size:12px;background:#0008;padding:4px 10px;border-radius:12px;z-index:4}
 #ping[hidden]{display:none}
@@ -34,8 +36,10 @@ body.play #ctrl{display:flex}
  <input id="codeIn" placeholder="código da sala" maxlength="12" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
  <button id="joinBtn">Entrar</button>
  <div id="codeBox" class="code"></div>
+ <button id="copy" hidden>Copiar link</button>
  <div id="status"></div>
 </div>
+<div id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 const G={light:1};
@@ -101,6 +105,8 @@ const me={x:60,y:F-40,w:16,h:40,vx:0,vy:0,f:1,air:0,atk:0,ph:0,hp:100,jumpLock:0
 const foe={x:380,y:F-40,w:16,h:40,vx:0,vy:0,f:-1,atk:0,ph:0,hp:100,tx:380,ty:F-40,tf:-1,tvx:0,ta:0,seen:0};
 let stateC=null,evC=null,peer=null,rtt=0,connected=false;
 const st=t=>{document.getElementById('status').textContent=t};
+const logEl=document.getElementById('log');
+function log(m){const d=new Date();logEl.textContent+=d.toTimeString().slice(0,8)+' '+m+'\n';logEl.scrollTop=logEl.scrollHeight}
 function showPlay(){document.getElementById('lobby').hidden=true;document.body.classList.add('play');document.getElementById('ping').hidden=false}
 function wire(){
  // canal de estado sem garantia de entrega e sem ordem: nunca espera pacote antigo
@@ -112,36 +118,49 @@ function wire(){
  stateC.on('close',()=>{connected=false;st('Conexão caiu')});
 }
 function randCode(){const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';for(let i=0;i<6;i++)s+=a[Math.random()*a.length|0];return s}
+let linkNow='';
 function createRoom(){
- if(typeof Peer==='undefined')return st('Sem internet para abrir a sala.');
- st('Criando sala...');
- const code=randCode();peer=new Peer(PREFIX+code);
- const to=setTimeout(()=>{if(!document.getElementById('codeBox').textContent){st('Não consegui criar a sala em 15 s.\nConfere a internet e abre o jogo pelo link do site (https), não pelo gerenciador de arquivos.');try{peer.destroy()}catch(e){}}},15000);
- peer.on('open',()=>{clearTimeout(to);document.getElementById('codeBox').textContent=code;st('Sala criada. Manda o link pra outra pessoa:\n'+location.origin+location.pathname+'?sala='+code)});
- peer.on('connection',c=>{
-  if(c.label=='state'){if(stateC){c.close();return}stateC=c}
-  else if(c.label=='events'){if(evC){c.close();return}evC=c}
-  else{c.close();return}
-  if(stateC&&evC)wire();
+ if(typeof Peer==='undefined'){log('ERRO: biblioteca PeerJS não carregou (sem internet ou CDN bloqueado)');return st('Sem internet para abrir a sala.')}
+ const btn=document.getElementById('createBtn');btn.disabled=true;
+ st('Criando sala...');log('criando sala');
+ const code=randCode();log('código '+code);
+ peer=new Peer(PREFIX+code);
+ const to=setTimeout(()=>{if(!linkNow){log('TIMEOUT: servidor de sinalização não respondeu em 15 s');st('Não consegui criar a sala em 15 s.\nAbre pelo link do site (https) e tenta de novo.');btn.disabled=false;try{peer.destroy()}catch(e){}}},15000);
+ peer.on('open',id=>{clearTimeout(to);log('sala aberta: '+id);
+  linkNow=location.origin+location.pathname+'?sala='+code;
+  document.getElementById('codeBox').textContent=code;
+  st('Sala criada. Aguardando a outra pessoa entrar.\nLink: '+linkNow);
+  document.getElementById('copy').hidden=false;
+  document.getElementById('copy').onclick=()=>{if(navigator.clipboard)navigator.clipboard.writeText(linkNow).then(()=>log('link copiado'),()=>log('não copiou; selecione o link acima'))};
  });
- peer.on('error',e=>st('Erro: '+e.type));
+ peer.on('connection',c=>{
+  log('recebi conexão: '+c.label);
+  if(c.label=='state'){if(stateC){c.close();log('já existe jogador (state)');return}stateC=c}
+  else if(c.label=='events'){if(evC){c.close();log('já existe jogador (events)');return}evC=c}
+  else{c.close();return}
+  if(stateC&&evC){log('os dois canais chegaram');wire()}
+ });
+ peer.on('error',e=>{log('erro peer: '+e.type);st('Erro ao criar a sala: '+e.type);btn.disabled=false});
 }
 function joinRoom(code){
  code=code.toLowerCase().replace(/[^a-z0-9]/g,'');if(!code)return st('Digite o código');
  if(typeof Peer==='undefined')return st('Sem internet para entrar na sala.');
  st('Abrindo conexão...');
  peer=new Peer();
- peer.on('open',()=>{
+ peer.on('open',id=>{log('meu id '+id);
   st('Procurando a sala '+code+'...');
+  log('conectando em '+PREFIX+code);
   stateC=peer.connect(PREFIX+code,{label:'state',reliable:false,serialization:'json'});
   evC=peer.connect(PREFIX+code,{label:'events',reliable:true,serialization:'json'});
+  stateC.on('open',()=>log('canal state aberto'));evC.on('open',()=>log('canal events aberto'));
   wire();
   setTimeout(()=>{if(!connected)st('Não conectou em 15 s.\nConfere se a outra pessoa está com a sala aberta e se o código está certo.')},15000);
  });
- peer.on('error',e=>st(e.type=='peer-unavailable'?'Sala não encontrada':'Erro: '+e.type));
+ peer.on('error',e=>{log('erro peer: '+e.type);st(e.type=='peer-unavailable'?'Sala não encontrada. Confere o código e se a outra pessoa criou a sala.':'Erro: '+e.type)});
 }
 document.getElementById('createBtn').onclick=createRoom;
 document.getElementById('joinBtn').onclick=()=>joinRoom(document.getElementById('codeIn').value);
+log('página carregada');
 const qs=new URLSearchParams(location.search).get('sala');
 if(qs){document.getElementById('codeIn').value=qs;st('Sala '+qs+': toque em Entrar')}
 function stepMe(){
