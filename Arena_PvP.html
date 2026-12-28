@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Arena PvP</title>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#070b16;color:#dbe7f3;font:14px system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#game{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+#lobby{position:fixed;inset:0;background:#050914ee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:5}
+#lobby[hidden]{display:none}
+#lobby h2{font:italic 22px Georgia,serif;margin:0}
+#lobby button,#lobby input{font:inherit;border-radius:12px;border:1px solid #47648a;background:#1c2d47;color:inherit;padding:10px 16px}
+#lobby input{width:200px;text-align:center}
+#lobby .code{font:italic bold 28px Georgia,serif;letter-spacing:2px}
+#status{min-height:20px;color:#9fb6d0;text-align:center;max-width:300px;white-space:pre-line}
+#ping{position:fixed;top:8px;right:10px;font-size:12px;background:#0008;padding:4px 10px;border-radius:12px;z-index:4}
+#ping[hidden]{display:none}
+#ctrl{position:fixed;left:0;right:0;bottom:0;height:34%;display:none;justify-content:space-between;align-items:flex-end;padding:0 14px 12px;pointer-events:none;z-index:3}
+body.play #ctrl{display:flex}
+#ctrl .pad{pointer-events:auto;display:flex;gap:10px}
+#ctrl button{pointer-events:auto;width:72px;height:72px;border-radius:50%;border:1px solid #6f9ccc88;background:radial-gradient(circle at 35% 28%,#35547f,#132039 72%);color:#dbe7f3;font:italic 15px Georgia,serif;opacity:.8}
+#ctrl button.on{opacity:1;transform:scale(.94)}
+</style></head><body>
+<canvas id="game" width="960" height="540"></canvas>
+<div id="ping" hidden></div>
+<div id="ctrl">
+ <div class="pad"><button data-k="l">&#9664;</button><button data-k="r">&#9654;</button></div>
+ <div class="pad"><button data-k="j">Pulo</button><button data-k="x">Golpe</button></div>
+</div>
+<div id="lobby">
+ <h2>Arena PvP</h2>
+ <button id="createBtn">Criar sala</button>
+ <div>ou</div>
+ <input id="codeIn" placeholder="código da sala" maxlength="12" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+ <button id="joinBtn">Entrar</button>
+ <div id="codeBox" class="code"></div>
+ <div id="status"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const G={light:1};
+const X=document.getElementById('game').getContext('2d');
+X.setTransform(2,0,0,2,0,0);
+const F=236;
+let tick=0,bladeK=1;
+const R=(c,x,y,w,h)=>{X.fillStyle=c;X.fillRect(x,y,w,h)};
+function O(c,x,y,rx,ry,a=0,b=7){X.fillStyle=c;X.beginPath();X.ellipse(x,y,rx,ry,0,a,b);X.fill()}
+function S(c,pts){X.fillStyle=c;X.beginPath();pts.forEach((v,i)=>i?X.lineTo(...v):X.moveTo(...v));X.fill()}
+function Q(c,w,a,b,d){X.strokeStyle=c;X.lineWidth=w;X.lineCap='round';X.beginPath();X.moveTo(...a);X.quadraticCurveTo(...b,...d);X.stroke()}
+const glowC={};function glow(x,y,r,c){if(!(r>0))return;let i=glowC[c];if(!i){i=glowC[c]=document.createElement('canvas');i.width=i.height=64;const g=i.getContext('2d'),gr=g.createRadialGradient(32,32,0,32,32,32);gr.addColorStop(0,c);gr.addColorStop(1,'#0000');g.fillStyle=gr;g.fillRect(0,0,64,64)}X.globalCompositeOperation='lighter';X.drawImage(i,x-r,y-r,r*2,r*2);X.globalCompositeOperation='source-over'}
+function bone(a,b,w0,w1,c){const g=Math.atan2(b[1]-a[1],b[0]-a[0]),x=-Math.sin(g)/2,y=Math.cos(g)/2,m=[a[0]+(b[0]-a[0])*.35,a[1]+(b[1]-a[1])*.35],k=Math.max(w0,w1)*1.08;
+ S(c,[[a[0]+x*w0,a[1]+y*w0],[m[0]+x*k,m[1]+y*k],[b[0]+x*w1,b[1]+y*w1],[b[0]-x*w1,b[1]-y*w1],[m[0]-x*k,m[1]-y*k],[a[0]-x*w0,a[1]-y*w0]]);O(c,b[0],b[1],w1/2,w1/2)}
+function joint(a,b,l1,l2,s_){const dx=b[0]-a[0],dy=b[1]-a[1],d=Math.max(.1,Math.min(l1+l2-.01,Math.hypot(dx,dy))),g=Math.atan2(dy,dx),h=Math.acos(Math.max(-1,Math.min(1,(l1*l1+d*d-l2*l2)/(2*l1*d))))*s_;
+ return[[a[0]+Math.cos(g+h)*l1,a[1]+Math.sin(g+h)*l1],[a[0]+Math.cos(g)*d,a[1]+Math.sin(g)*d]]}
+function figK(P,C,cape,sword){
+ const[l,hy0,ax,ay,bx,by,cx,cy,dx,dy,sw]=P,hy=hy0*1.76,u=[Math.sin(l),-Math.cos(l)],v=[-u[1],u[0]],
+  at=(t,o=0)=>[u[0]*t+v[0]*o,hy+u[1]*t+v[1]*o],nk=at(14),hd=at(19.2,.8),ony=hy0-Math.cos(l)*11+2,
+  hand=(x,y)=>[nk[0]+x*1.2,nk[1]+2+(y-ony)*1.2];
+ const leg=(x,y,off,c,boot)=>{const h=[off,hy],[k,f]=joint(h,[x*1.55+off,y*1.6-1.5],11.1,11.1,-1);bone(h,k,6,3.8,c);bone(k,f,4.4,2.4,c);O(boot,k[0]+.8,k[1],2.3,2.3);S(boot,[[f[0]-2,f[1]-3],[f[0]+1.5,f[1]-3],[f[0]+5,f[1]+1.5],[f[0]-2,f[1]+1.5]])};
+ const arm=(t,off,c)=>{const sh=at(12,off),[e_,h]=joint(sh,t,8.5,8.5,1);bone(sh,e_,4.6,2.8,c);bone(e_,h,3.6,2.4,c);O(C.trim,e_[0],e_[1],1.1,1.1);O(C.dark,h[0],h[1],1.9,1.9);return h};
+ if(!C.nocape)S(C.cape,[at(13,-2),[-cape[0]-2,nk[1]+cape[1]+12],[-cape[0]+4,nk[1]+cape[1]+14],[-9,hy+6],[-8,hy+13],[-4,hy+5],at(1,-3)]);
+ leg(bx,by,-1.5,C.dark,C.dark);arm(hand(dx,dy),-3,C.dark);
+ S(C.body,[at(14,-4.5),at(13,6),at(9,5.6),at(3.5,2.6),at(0,4),at(0,-4),at(4,-2.8),at(10,-5.5)]);
+ S(C.plate,[at(13,0),at(12.5,5.6),at(9,5.2),at(6,2.5),at(8,0)]);Q(C.dark,.7,at(5,-2),at(4,1),at(5,3));Q(C.dark,.7,at(2.8,-2.5),at(2,0),at(2.8,2.6));
+ S(C.trim,[at(2,-3.6),at(2,3.6),at(.3,4),at(.3,-4)]);S(C.cape,[at(1,-1),at(1,3.5),[4,hy+9],[1,hy+7],[-1,hy+11]]);
+ leg(ax,ay,1.5,C.body,C.plate);
+ bone(at(13,1),at(16.5,1),3.4,2.8,C.dark);
+ const[x,y]=hd;S(C.body,[[x-3.2,y+2.5],[x-3.6,y-1.5],[x-1,y-4.2],[x+2.2,y-3.8],[x+4,y-.8],[x+3.4,y+3],[x+.5,y+2.6]]);
+ S(C.face,[[x+.3,y-1.2],[x+4,y-.8],[x+3.8,y+.4],[x+.5,y+.2]]);R(C.eye,x+1.8,y-.9,1.8,1);Q(C.trim,.8,[x-3.4,y-1.5],[x,y-3.2],[x+3.5,y-2.2]);Q(C.cape,2.2,[x-1,y-4],[x-6,y-7],[x-9,y+1+cape[1]*.1]);
+ const hp=hand(cx,cy);if(sword!=null){X.save();X.translate(hp[0]-Math.cos(sw)*6,hp[1]-Math.sin(sw)*6);blade(sw,34*bladeK,sword);X.restore()}
+ arm(hp,1,C.body);
+ const sh=at(12,.5);O(C.plate,sh[0],sh[1],3.3,2.6);Q(C.trim,.8,[sh[0]-3,sh[1]+1],[sh[0],sh[1]+3],[sh[0]+3,sh[1]+1]);
+}
+function pose(o){ // o: {run,v,vy,air,atk,a,dash,guard,heal,hurt,crouch}
+ const t=tick/18,br=Math.sin(t)*.6;
+ let q=[.06,-13+br,4,0,-4,0,8,-12+br,-5,-10,.75];
+ if(o.v>.4){const c=Math.cos(o.run),n=Math.sin(o.run);q=[.3,-13+Math.abs(n)*1.6-1,c*9,-Math.max(0,n)*6,-c*9,-Math.max(0,-n)*6,4-c*5,-13,-2+c*7,-13,2.5]}
+ if(o.air)q=o.vy<0?[.15,-14,6,-8,-5,-2,8,-19,-8,-17,-.6]:[-.05,-14,5,-3,-6,-5,9,-21,-9,-20,-1];
+ if(o.crouch)q=[.45,-9,8,0,-7,0,8,-8,-6,-8,2.6];
+ if(o.heal)q=[.2,-8,6,0,-6,0,3,-11,1,-11,1.57];
+ if(o.dash)q=[.95,-10,-9,-3,-13,-7,-8,-10,-11,-13,3];
+ if(o.guard)q=[-.1,-11,7,0,-6,0,10,-16,6,-12,-1.5];
+ if(o.atk){const a=o.a,cs=Math.cos(a),sn=Math.sin(a);q=[cs*.25+.12,-12+Math.max(0,sn)*2,9,o.air?-6:0,-8,o.air?-3:0,cs*8+1,-17+sn*8,-6-cs*4,-13-sn*3,a]}
+ if(o.hurt)q=[-.55,-12,7,-4,-4,0,-3,-22,-11,-16,2];
+ return q;
+}
+function blade(a,len,col){X.save();X.rotate(a);glow(len*.7,0,14,col+'66');S('#eef8ff',[[8,-2.6],[len-8,-2],[len,0],[8,0]]);S('#7f9cc4',[[8,0],[len,0],[len-8,2],[8,2.6]]);R('#c9874a',6,-5,3,10);R('#4a2c22',0,-1.5,6,3);X.restore()}
+const HERO={knight:1,cape:'#27365c',dark:'#343b4d',body:'#7d8ba0',trim:'#b98a4e',head:'#9aa6b8',face:'#0a0d16',eye:'#8fe3ff',plate:'#b9c4d4'};
+const PAL2={cape:'#1f5a4a',dark:'#243b35',body:'#6fb59a',trim:'#f0d28a',head:'#9fd6bf',face:'#06120e',eye:'#fff2b0',plate:'#b9e3cf'};
+const PREFIX='arenapvp-';
+const keys={};
+const map={ArrowLeft:'l',a:'l',ArrowRight:'r',d:'r',ArrowUp:'j',w:'j',' ':'j',z:'j',x:'x',j:'x'};
+addEventListener('keydown',e=>{const k=map[e.key]||map[e.key.toLowerCase()];if(k){keys[k]=1;e.preventDefault()}});
+addEventListener('keyup',e=>{const k=map[e.key]||map[e.key.toLowerCase()];if(k)keys[k]=0});
+document.querySelectorAll('#ctrl button').forEach(b=>{
+ const set=v=>{keys[b.dataset.k]=v?1:0;b.classList.toggle('on',!!v)};
+ b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);set(1)};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>set(0);
+});
+const me={x:60,y:F-40,w:16,h:40,vx:0,vy:0,f:1,air:0,atk:0,ph:0,hp:100,jumpLock:0};
+const foe={x:380,y:F-40,w:16,h:40,vx:0,vy:0,f:-1,atk:0,ph:0,hp:100,tx:380,ty:F-40,tf:-1,tvx:0,ta:0,seen:0};
+let stateC=null,evC=null,peer=null,rtt=0,connected=false;
+const st=t=>{document.getElementById('status').textContent=t};
+function showPlay(){document.getElementById('lobby').hidden=true;document.body.classList.add('play');document.getElementById('ping').hidden=false}
+function wire(){
+ // canal de estado sem garantia de entrega e sem ordem: nunca espera pacote antigo
+ stateC.on('data',d=>{if(d&&d.t=='s'){foe.tx=d.x;foe.ty=d.y;foe.tf=d.f;foe.tvx=d.vx;foe.ta=d.a;foe.seen=performance.now();foe.hp=d.hp}});
+ // canal confiável: ping e eventos
+ evC.on('data',d=>{if(!d)return;if(d.t=='ping')evC.send({t:'pong',ts:d.ts});if(d.t=='pong')rtt=performance.now()-d.ts});
+ const onOpen=()=>{if(stateC.open&&evC.open&&!connected){connected=true;showPlay();setInterval(()=>{if(evC.open)evC.send({t:'ping',ts:performance.now()})},500)}};
+ stateC.on('open',onOpen);evC.on('open',onOpen);
+ stateC.on('close',()=>{connected=false;st('Conexão caiu')});
+}
+function randCode(){const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';for(let i=0;i<6;i++)s+=a[Math.random()*a.length|0];return s}
+function createRoom(){
+ if(typeof Peer==='undefined')return st('Sem internet para abrir a sala.');
+ st('Criando sala...');
+ const code=randCode();peer=new Peer(PREFIX+code);
+ const to=setTimeout(()=>{if(!document.getElementById('codeBox').textContent){st('Não consegui criar a sala em 15 s.\nConfere a internet e abre o jogo pelo link do site (https), não pelo gerenciador de arquivos.');try{peer.destroy()}catch(e){}}},15000);
+ peer.on('open',()=>{clearTimeout(to);document.getElementById('codeBox').textContent=code;st('Sala criada. Manda o link pra outra pessoa:\n'+location.origin+location.pathname+'?sala='+code)});
+ peer.on('connection',c=>{
+  if(c.label=='state'){if(stateC){c.close();return}stateC=c}
+  else if(c.label=='events'){if(evC){c.close();return}evC=c}
+  else{c.close();return}
+  if(stateC&&evC)wire();
+ });
+ peer.on('error',e=>st('Erro: '+e.type));
+}
+function joinRoom(code){
+ code=code.toLowerCase().replace(/[^a-z0-9]/g,'');if(!code)return st('Digite o código');
+ if(typeof Peer==='undefined')return st('Sem internet para entrar na sala.');
+ st('Abrindo conexão...');
+ peer=new Peer();
+ peer.on('open',()=>{
+  st('Procurando a sala '+code+'...');
+  stateC=peer.connect(PREFIX+code,{label:'state',reliable:false,serialization:'json'});
+  evC=peer.connect(PREFIX+code,{label:'events',reliable:true,serialization:'json'});
+  wire();
+  setTimeout(()=>{if(!connected)st('Não conectou em 15 s.\nConfere se a outra pessoa está com a sala aberta e se o código está certo.')},15000);
+ });
+ peer.on('error',e=>st(e.type=='peer-unavailable'?'Sala não encontrada':'Erro: '+e.type));
+}
+document.getElementById('createBtn').onclick=createRoom;
+document.getElementById('joinBtn').onclick=()=>joinRoom(document.getElementById('codeIn').value);
+const qs=new URLSearchParams(location.search).get('sala');
+if(qs){document.getElementById('codeIn').value=qs;st('Sala '+qs+': toque em Entrar')}
+function stepMe(){
+ const want=(keys.r?1:0)-(keys.l?1:0);
+ me.vx+=(want*2.4-me.vx)*(me.air?.06:.25);
+ if(want)me.f=want;
+ if(keys.j&&!me.air&&!me.jumpLock){me.vy=-6.4;me.air=1;me.jumpLock=1}
+ if(!keys.j)me.jumpLock=0;
+ me.vy+=.32;me.x+=me.vx;me.y+=me.vy;
+ if(me.y+me.h>=F){me.y=F-me.h;me.vy=0;me.air=0}
+ me.x=Math.max(4,Math.min(480-me.w-4,me.x));
+ if(keys.x&&me.atk<=0)me.atk=18;
+ if(me.atk>0)me.atk--;
+ me.ph+=Math.abs(me.vx)*.09;
+}
+function stepFoe(){
+ // suaviza até a posição mais recente e extrapola pela metade do ping
+ const ex=foe.tx+foe.tvx*Math.min(4,rtt/2/16.67);
+ foe.x+=(ex-foe.x)*.5;foe.y+=(foe.ty-foe.y)*.5;foe.f=foe.tf;foe.vx=foe.tvx;foe.atk=foe.ta;
+ foe.ph+=Math.abs(foe.vx)*.09;
+}
+function drawFig(who,pal,cape,isMe){
+ const f=who.f,sw=who.atk>0?-1.2+(18-who.atk)/18*2.4:1.2;
+ const hy0=-12-(who.air?.5:0);
+ const sn=Math.sin(who.ph),cs=Math.cos(who.ph);
+ const ax=sn*.8,ay=.94-Math.max(0,-cs)*.6,bx=-sn*.8,by=.94-Math.max(0,cs)*.6;
+ const l=(who.vx||0)*.02+(who.atk>0?.12:0);
+ const ony=hy0-Math.cos(l)*11+2;
+ const cx=Math.cos(sw)*15/1.2,cy=ony+(Math.sin(sw)*15-2)/1.2;
+ const dx=Math.cos(-sn*.6)*6/1.2,dy=ony+(12-2)/1.2;
+ X.save();X.translate(who.x+who.w/2,who.y+who.h);X.scale(f*1.1,1.1);
+ figK([l,hy0,ax,ay,bx,by,cx,cy,dx,dy,sw],pal,cape,isMe?'#bfe4ff':'#ffe9a0');
+ X.restore();
+}
+function drawBg(){
+ const g=X.createLinearGradient(0,0,0,270);g.addColorStop(0,'#0b1430');g.addColorStop(1,'#1d2a4a');X.fillStyle=g;X.fillRect(0,0,480,270);
+ X.fillStyle='#e8f0ff22';X.beginPath();X.arc(240,60,30,0,7);X.fill();
+ X.fillStyle='#1b2540';for(let i=0;i<6;i++)X.fillRect(20+i*80,120,30,116);
+ X.fillStyle='#253352';X.fillRect(0,F,480,34);X.fillStyle='#2f4068';X.fillRect(0,F,480,2);
+}
+function loop(){
+ tick++;
+ if(connected){stepMe();stepFoe()}
+ drawBg();
+ drawFig(foe,PAL2,[13,8],false);
+ drawFig(me,HERO,[0,0],true);
+ // manda meu estado em todo quadro, sem esperar confirmação
+ if(connected&&stateC.open)stateC.send({t:'s',x:me.x,y:me.y,f:me.f,vx:me.vx,a:me.atk,hp:me.hp});
+ const pg=document.getElementById('ping');
+ if(connected)pg.textContent='ping '+Math.round(rtt)+' ms';
+ requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script></body></html>
